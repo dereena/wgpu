@@ -1,8 +1,7 @@
 use bytemuck::*;
-use glfw::Window;
 use wgpu::*;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
-use crate::render::mesh::Vertex;
+
 
 #[derive(Zeroable, Pod, Copy, Clone, Debug, Default)]
 #[repr(C)]

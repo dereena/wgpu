@@ -4,6 +4,7 @@ use glfw::Window;
 use wgpu::hal::SurfaceError;
 use crate::render::mesh::{make_triangle_mesh, Vertex,INDICES};
 use crate::render::pipeline::PipelineBuilder;
+use crate::render::bind_group::LayoutBuilder;
 use crate::structs::uniforms::GpuUniform;
 use crate::structs::buffers::{BindGroups, Buffers};
 
@@ -136,12 +137,22 @@ impl <'a> State<'a> {
             index_buffer,
         };
 
-        let mut render_pipeline_builder:PipelineBuilder = PipelineBuilder::new(); //create the default render pipeline
-        render_pipeline_builder.add_buffer_layout(Vertex::get_layout());
+        let material_bind_group_layout:BindGroupLayout;
+        let mut layout_builder = LayoutBuilder::new(&device);
+        layout_builder.add_material();
+        material_bind_group_layout = layout_builder.build_layout("Material Bind Group Layout");
+
+
+        let render_pipeline:RenderPipeline;
+        let mut render_pipeline_builder:PipelineBuilder = PipelineBuilder::new(&device); //create the default render pipeline
         render_pipeline_builder.set_shader_module( "vs_main","fs_main"); // set file path and stuff
         render_pipeline_builder.set_pixel_format(config.format); //set pixel format
-
-        let render_pipeline = render_pipeline_builder.build_pipeline(&device,&bind_group_layouts).await;
+        render_pipeline_builder.add_buffer_layout(Vertex::get_layout());
+        render_pipeline_builder.add_bind_group_layouts(&bind_group_layouts);
+        render_pipeline = render_pipeline_builder.build_pipeline("Render Pipeline").await;
+        
+        
+        
 
         Self {
             instance,
@@ -184,10 +195,14 @@ impl <'a> State<'a> {
         let image_view_descriptor = wgpu::TextureViewDescriptor::default();
         let image_view = surface_texture.texture.create_view(&image_view_descriptor); //uhhhh
 
+
+
         let command_encoder_descriptor = wgpu::CommandEncoderDescriptor {
             label: Some("Render Encoder")
         };
         let mut command_encoder = self.device.create_command_encoder(&command_encoder_descriptor); // encodes draw commands for the gpu
+
+
 
         let color_attachment = wgpu::RenderPassColorAttachment {
             view: &image_view,
