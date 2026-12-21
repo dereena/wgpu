@@ -1,3 +1,3 @@
-pub mod pipeline;
+pub mod render_pipeline;
 pub mod mesh;
-pub mod bind_group;
+pub mod material;

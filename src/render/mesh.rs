@@ -1,6 +1,9 @@
+use bytemuck::{Pod, Zeroable};
 //use glm::*;
+use bytemuck;
 use wgpu::*;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
+use crate::storage::buffer::{create_buffer_organized};
 
 
 pub struct Mesh {
@@ -8,20 +11,20 @@ pub struct Mesh {
     pub index_buffer: Buffer,
 }
 
-#[derive(bytemuck::Pod,bytemuck::Zeroable,Copy, Clone,Default)]
+#[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
 #[repr(C)]
 pub struct Vertex {
     position:[f32;3],
-    color:[f32;3],
+    color:[f32;4],
 }
 
-const VERTICES: &[Vertex] = &[
-    Vertex { position: [2.0 * 0.0, 2.0, 0.0], color: [0.9, 0.3, 0.5] }, // A
-    Vertex { position: [2.0 * 1.7321, -1.0, 0.0], color: [0.5, 0.0, 0.5] }, // B
-    Vertex { position: [2.0 * -1.7321, -1.0, 0.0], color: [0.5, 0.0, 0.5] }, // C
+const VERTICES: &[Vertex] = &[ // these are the coordinates of a triangle that perfectly encompasses a sphere of radius 1
+    Vertex { position: [0.0, 2.0, 0.0], color: [0.0,0.0,0.0,0.0] }, // A
+    Vertex { position: [1.7321, -1.0, 0.0], color: [0.0,0.0,0.0,0.0] }, // B
+    Vertex { position: [-1.7321, -1.0, 0.0], color: [0.0,0.0,0.0,0.0] }, // C
 ];
 
-pub const INDICES: &[u16] = &[0,1,2,3,4,5];
+pub const INDICES: &[u16] = &[0,1,2];
 
 impl Vertex {
     pub fn get_layout() -> Option<VertexBufferLayout<'static>> {
@@ -35,19 +38,13 @@ impl Vertex {
 }
 
 pub fn make_triangle_mesh(device:&Device) -> Mesh {
-    let vertices_as_bytes:&[u8] = bytemuck::cast_slice(&VERTICES); // converting vertices into bytes
-    let vertex_buffer_descriptor = BufferInitDescriptor { // buffer config
-        label: Some("Triangle Vertex Buffer"),
-        usage: BufferUsages::VERTEX, //serves as a buffer that contains triangle vertices
-        contents: vertices_as_bytes,
-    };
-    let vertex_buffer = device.create_buffer_init(&vertex_buffer_descriptor); //creates the buffer already initialized
+    let vertex_buffer = create_buffer_organized(&VERTICES, BufferUsages::VERTEX, "Triangle Vertex Buffer", device);
 
     let indices_as_bytes = bytemuck::cast_slice(&INDICES);
     let index_buffer_descriptor = BufferInitDescriptor { // buffer config
         label: Some("Triangle Index Buffer"),
         usage: BufferUsages::INDEX, //serves as a buffer that contains triangle indices
-        contents: indices_as_bytes,
+        contents: &indices_as_bytes,
     };
     let index_buffer = device.create_buffer_init(&index_buffer_descriptor); //creates the buffer already initialized
 
@@ -56,18 +53,3 @@ pub fn make_triangle_mesh(device:&Device) -> Mesh {
         index_buffer
     }
 }
-
-/*
-var positions = array<vec2<f32>, 3>(
-        vec2<f32>(-0.75, -0.75),
-        vec2<f32>( 0.75, -0.75),
-        vec2<f32>(  0.0,  0.75),
-    );
-
-    var colors = array<vec3<f32>, 3>(
-        vec3<f32>(1.0, 0.0, 0.0),
-        vec3<f32>(0.0, 1.0, 0.0),
-        vec3<f32>(0.0, 0.0, 1.0),
-    );
-
- */
