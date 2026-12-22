@@ -9,9 +9,10 @@ pub struct BodyBuffers {
     pub position_buffer:Buffer,
     pub velocity_buffer:Buffer,
     pub acceleration_buffer:Buffer,
+    pub color_buffer:Buffer,
     pub mass_buffer:Buffer,
     pub radius_buffer:Buffer,
-    pub color_buffer:Buffer,
+
 }
 
 #[derive(Clone, PartialEq, Copy)]
@@ -24,7 +25,7 @@ pub struct Body {
     pub radius:f32,
 }
 impl BodyBuffers {
-    pub fn new(device: &Device) -> (Vec<Body>,Self) {
+    pub fn new(star_count:usize,device: &Device) -> (Vec<Body>,Self) {
         let mut position: Vec<[f32; 2]> = Vec::new();
         let mut velocity: Vec<[f32; 2]> = Vec::new();
         let mut acceleration: Vec<[f32; 2]> = Vec::new();
@@ -32,7 +33,7 @@ impl BodyBuffers {
         let mut radius: Vec<f32> = Vec::new();
         let mut color: Vec<[f32;4]> = Vec::new();
 
-        let bodies = starting_data();
+        let bodies = starting_data(star_count);
 
         for body in bodies.clone() {
             position.push(body.position.to_array());
@@ -60,7 +61,7 @@ impl BodyBuffers {
 }
 
 fn create_body_buffer<U: Pod + Zeroable>(organized_data:&[U],label: &str,device:&Device) -> Buffer {
-    create_buffer_organized(organized_data, BufferUsages::STORAGE,label,device)
+    create_buffer_organized(organized_data, BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,label,device)
 }
 
 

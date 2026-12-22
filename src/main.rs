@@ -9,6 +9,7 @@ pub mod starting_data;
 pub mod interface;
 pub mod state;
 
+use std::time::Instant;
 use glfw::{Context, fail_on_errors};
 use glam::Vec2;
 use wgpu::hal::SurfaceError;
@@ -51,23 +52,29 @@ async fn run() {
 
     let mut mouse_held:bool = false;
     let mut cursor_position:Vec2 = Vec2::new(0.0,0.0);
+    let mut last_frame:Instant = Instant::now();
 
     while !state.window.should_close() { // event handler, while the window is staying open:
         glfw.poll_events(); // clear the events in the event handler cache (and do something with them?)
+        let now = Instant::now();
+        let dt = now.duration_since(last_frame).as_secs_f32();
 
+        last_frame = now;
         handle_events(&events, &mut mouse_held, &mut cursor_position, &mut state);
-        state.accumulate_dt();
+        state.accumulate_dt(dt);
+
         state.compute();
+        state.update();
         match state.render() {
             Ok(_) => {},
             Err(SurfaceError::Lost | SurfaceError::Outdated) => {
                 state.update_surface();
-                state.resize(state.size);
+                state.resize(state.framebuffer_size);
             },
 
             _ => {}
         }
-        state.update();
+
     }
 }
 

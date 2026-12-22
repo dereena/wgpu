@@ -2,6 +2,7 @@
 use bytemuck::{Pod, Zeroable};
 use wgpu::{Device, Buffer, BufferUsages};
 use crate::consts;
+use crate::consts::RADIUS;
 use crate::storage::buffer::*;
 use crate::interface::camera::CameraRaw;
 
@@ -14,12 +15,15 @@ pub struct GPUUniform {
     pub aspect_ratio:f32,
     pub accumulated_dt:f32,
     pub dt:f32,
-    pub _padding:f32,
+    pub radius:f32,
 }
 
 impl GPUUniform {
     pub fn new() -> Self {
-        GPUUniform::default()
+        Self {
+            radius:RADIUS,
+            ..Default::default()
+        }
     }
 
     pub fn update_aspect_ratio(&mut self, size:&(i32,i32)) {

@@ -59,11 +59,12 @@ impl<'a> RenderPipelineBuilder <'a> {
             bind_group_layouts: &self.bind_group_layouts,
             immediate_size: 0,
         }; //crazy that we have config for our config
+        //oh how naïve i was
         let pipeline_layout = self.device.create_pipeline_layout(&pipeline_layout_descriptor);
 
         let render_targets = [Some(ColorTargetState { // describes the shader the starting_data is being sent to
             format: self.pixel_format, // pixel format (rgba u8, etc.)
-            blend: Some(BlendState::REPLACE), // describes how new pixels interact with old pixels. in our case we just replace old pixels
+            blend: Some(BlendState::ALPHA_BLENDING), // describes how new pixels interact with old pixels. in our case we just replace old pixels
             write_mask: ColorWrites::ALL, //describes which color/alpha channels we write to. in our case its all of them
         })];
 

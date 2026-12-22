@@ -15,6 +15,7 @@ struct GPUUniform {
     aspect_ratio: f32,
     accumulated_dt:f32,
     dt:f32,
+    radius:f32,
 }
 
 struct Constants {
@@ -64,7 +65,9 @@ fn position_pass(@builtin(global_invocation_id) global_invocation_id: vec3<u32>)
     }
     let dt = gpu_uniform.dt;
     let new_position = compute_position(id,dt);
+    circles[id] = Circle(new_position,positions[id],radii[id],pack4x8unorm(colors[id]));
     positions[id] = new_position;
+
 }
 
 @compute
@@ -85,10 +88,9 @@ fn acceleration_velocity_pass(@builtin(global_invocation_id) global_invocation_i
     velocities[id] = new_velocity;
 
 
-    circles[id] = Circle(new_position,circles[id].position,radii[id],pack4x8unorm(colors[id]));
+
     output[id] = circles[id];
 }
-
 
 @compute
 @workgroup_size(workgroup_x,1,1)
@@ -103,8 +105,6 @@ fn initial_pass(@builtin(global_invocation_id) global_invocation_id: vec3<u32>) 
     accelerations[id] = acceleration;
 
     if (id == 0) {
-        //positions[id] -= vec2<f32>(10.0*gpu_uniform.constants.AU, 0.0);
-        //velocities[id] -= vec2<f32>(1.0,4.0);
         return;
     }
 
@@ -117,12 +117,33 @@ fn initial_pass(@builtin(global_invocation_id) global_invocation_id: vec3<u32>) 
     let speed = sqrt(r * max(inward_acceleration,0.0));
     let tangent = vec2<f32>(-radial_unit.y, radial_unit.x);
     velocities[id] = tangent * speed;
-    //positions[id] -= vec2<f32>(10.0*gpu_uniform.constants.AU, 0.0);
-    //velocities[id] -= vec2<f32>(1.0,4.0);
 }
 
-fn length(input_vector:vec2<f32>) -> f32 {
-    return sqrt(input_vector.x * input_vector.x + input_vector.y * input_vector.y);
+@compute
+@workgroup_size(workgroup_x, 1, 1)
+fn shift_pass(@builtin(global_invocation_id) global_id: vec3<u32>) {
+    let id = global_id.x;
+    let total = arrayLength(&positions);
+
+    if (id >= total) {
+        return;
+    }
+
+    if (id == arrayLength(&positions) - 1) {
+        velocities[id] /= 2.0;
+    }
+    positions[id] -= vec2<f32>(17.0 * gpu_uniform.constants.AU,-5.0 * gpu_uniform.constants.AU);
+
+    velocities[id] -= vec2<f32>(0.45 * gpu_uniform.constants.AU, 1.603125 * gpu_uniform.constants.AU);
+
+
+
+    circles[id] = Circle(
+        positions[id],
+        positions[id],
+        radii[id],
+        pack4x8unorm(colors[id])
+    );
 }
 
 fn compute_position(i:u32,dt:f32) -> vec2<f32> {

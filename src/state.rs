@@ -1,19 +1,22 @@
-use bytemuck::AnyBitPattern;
-use wgpu::*;
-use wgpu::rwh::{DisplayHandle, HandleError, HasDisplayHandle, RawDisplayHandle};
-use glfw::Window;
-use wgpu::hal::SurfaceError;
-use crate::render::mesh::{make_triangle_mesh, Vertex, INDICES};
-use crate::render::render_pipeline::RenderPipelineBuilder;
 use crate::compute::body::BodyBuffers;
 use crate::compute::compute_pipeline::ComputePipelineBuilder;
-use crate::consts::{FIXED_DT, STAR_COUNT, WORKGROUP_SIZE, ACCUMULATOR_MAX, SUBSTEPS};
-use crate::storage::bind_group_layout::LayoutBuilder;
-use crate::storage::bind_group::{BindGroupBuilder, BindGroups};
-use crate::storage::buffer::{RenderBuffers, ComputeBuffers, create_buffer_empty, get_data};
-use crate::misc::uniforms::GPUUniform;
-use crate::misc::circle::Circle;
+use crate::consts::{FIXED_DT, NEW_STAR, RADIUS_LOWER_BOUND, RADIUS_UPPER_BOUND, STAR_COUNT, STAR_COUNT_LOWER_BOUND, STAR_COUNT_UPPER_BOUND, SUBSTEPS, TIMESCALE_LOWER_BOUND, TIMESCALE_UPPER_BOUND, WORKGROUP_SIZE};
+use crate::consts::{ZOOM_LOWER_BOUND, ZOOM_UPPER_BOUND};
 use crate::interface::camera::Camera;
+use crate::interface::egui::EguiResources;
+use crate::interface::uniforms::GPUUniform;
+use crate::render::circle::Circle;
+use crate::render::mesh::{INDICES, Vertex, make_triangle_mesh};
+use crate::render::render_pipeline::RenderPipelineBuilder;
+use crate::storage::bind_group::{BindGroupBuilder, BindGroups};
+use crate::storage::bind_group_layout::{BindGroupLayouts, LayoutBuilder};
+use crate::storage::buffer::{ComputeBuffers, RenderBuffers, create_buffer_empty, get_data};
+use bytemuck::AnyBitPattern;
+use egui::*;
+use glfw::Window;
+use wgpu::hal::SurfaceError;
+use wgpu::rwh::{DisplayHandle, HandleError, HasDisplayHandle, RawDisplayHandle};
+use wgpu::*;
 
 #[derive(Debug)]
 pub struct State<'a> {
@@ -30,12 +33,22 @@ pub struct State<'a> {
     pub render_pipeline: RenderPipeline, //thingy
     pub position_pipeline: ComputePipeline,
     pub acceleration_pipeline: ComputePipeline,
+    pub initial_pipeline: ComputePipeline,
+    pub shift_pipeline: ComputePipeline,
     pub render_buffers: RenderBuffers, //i created a struct that's just a list of buffers
     pub compute_buffers: ComputeBuffers,
     pub temp_buffer: Buffer,
+    pub bind_group_layouts: BindGroupLayouts,
     pub bind_groups: BindGroups, //same here
+    pub num_bodies:u32,
+    pub star_count:u32,
     pub accumulated_dt:f32,
+    pub egui: EguiResources,
+    pub timescale:f32,
+    pub paused:bool,
+    pub dt:f32,
 }
+
 
 #[derive(Debug)]
 struct GlfwDisplayHandle(RawDisplayHandle); //so basically the display taken by the instance and therefore everything else
@@ -107,7 +120,7 @@ impl <'a> State<'a> {
 
         /* setting up buffers and bind groups for the render pipeline */
 
-        let (bodies,body_buffers) = BodyBuffers::new(&device);
+        let (bodies,body_buffers) = BodyBuffers::new(STAR_COUNT,&device);
         let circle_buffer = Circle::create_buffer(&bodies,&device);
         let output_buffer = create_buffer_empty(circle_buffer.size(),BufferUsages::COPY_SRC | BufferUsages::STORAGE, "Compute Output Data Buffer", &device);
         let triangle_mesh = make_triangle_mesh(&device); //getting the vertices and indices of the triangles
@@ -143,11 +156,11 @@ impl <'a> State<'a> {
             render_bind_group_layout = layout_builder.build_layout("GPU Uniform Bind Group Layout"); //creates a layout based on the entry
 
 
-            let mut bind_group_builder = BindGroupBuilder::new(&device); // struct that creates bind groups based on layouts and buffers
-            bind_group_builder.add_buffer(&gpu_uniform_buffer); // creates a bind group entry for a uniform
-            bind_group_builder.add_buffer(&circle_buffer);
-            bind_group_builder.set_layout(&render_bind_group_layout, &mut bind_group_layouts); // assigns the bind group layout to the input !!! MAKE SURE TO DO THIS BEFORE BUILDING A BIND GROUP !!!
-            render_bind_group = bind_group_builder.build_bind_group("Render Bind Group"); //builds a bind group based on the entry
+            let mut render_bind_group_builder = BindGroupBuilder::new(&device); // struct that creates bind groups based on layouts and buffers
+            render_bind_group_builder.add_buffer(&gpu_uniform_buffer); // creates a bind group entry for a uniform
+            render_bind_group_builder.add_buffer(&circle_buffer);
+            render_bind_group_builder.set_layout(&render_bind_group_layout, &mut bind_group_layouts); // assigns the bind group layout to the input !!! MAKE SURE TO DO THIS BEFORE BUILDING A BIND GROUP !!!
+            render_bind_group = render_bind_group_builder.build_bind_group("Render Bind Group"); //builds a bind group based on the entry
 
 
             /* creating the render_pipeline */
@@ -175,6 +188,7 @@ impl <'a> State<'a> {
         let position_pipeline:ComputePipeline;
         let acceleration_pipeline:ComputePipeline;
         let initial_pipeline:ComputePipeline;
+        let shift_pipeline:ComputePipeline;
 
         {
 
@@ -203,34 +217,19 @@ impl <'a> State<'a> {
             let mut initial_pipeline_builder = ComputePipelineBuilder::new(&device);
             initial_pipeline_builder.add_bind_group_layouts(&bind_group_layouts);
             initial_pipeline = initial_pipeline_builder.build("Initial Pipeline", Some("initial_pass"));
+
+            let mut shift_pipeline_builder = ComputePipelineBuilder::new(&device);
+            shift_pipeline_builder.add_bind_group_layouts(&bind_group_layouts);
+            shift_pipeline = shift_pipeline_builder.build("Shift Pipeline", Some("shift_pass"));
         }
-
-        let command_encoder_descriptor = CommandEncoderDescriptor {
-            label: Some("Encoder")
-        };
-        let mut command_encoder = device.create_command_encoder(&command_encoder_descriptor); // encodes draw commands for the gpu
-
-
-        let initial_pass_descriptor = ComputePassDescriptor {
-            label: Some("Initial Pass"),
-            timestamp_writes: None,
-        };
-
-        let element_count = STAR_COUNT;
-
-        let dispatch_size = element_count.div_ceil(WORKGROUP_SIZE);
-        
-        {
-            let mut compute_pass = command_encoder.begin_compute_pass(&initial_pass_descriptor);
-            compute_pass.set_bind_group(0, &compute_bind_group, &[]);
-            compute_pass.set_pipeline(&initial_pipeline);
-            compute_pass.dispatch_workgroups(dispatch_size, 1, 1);
-        }
-        queue.submit(std::iter::once(command_encoder.finish()));
-
         /* setting up the bind groups and buffers for storage in State */
 
         let temp_buffer = create_buffer_empty(circle_buffer.size(),BufferUsages::COPY_DST | BufferUsages::MAP_READ, "temp", &device);
+
+        let bind_group_layouts:BindGroupLayouts = BindGroupLayouts {
+          render_bind_group_layout,
+          compute_bind_group_layout,
+        };
 
         let bind_groups:BindGroups = BindGroups {
             render_bind_group,
@@ -251,7 +250,14 @@ impl <'a> State<'a> {
 
         let accumulated_dt:f32 = 0.0;
 
-        let state = Self {
+        let egui = EguiResources::new(&device, config.format);
+        let paused = true;
+        let timescale = 1.0;
+        let dt = FIXED_DT;
+        let num_bodies = bodies.len() as u32;
+        let star_count = num_bodies;
+
+        let mut state = Self {
             instance,
             surface,
             device,
@@ -265,12 +271,24 @@ impl <'a> State<'a> {
             render_pipeline,
             position_pipeline,
             acceleration_pipeline,
+            initial_pipeline,
+            shift_pipeline,
             temp_buffer,
             render_buffers,
             compute_buffers,
+            bind_group_layouts,
             bind_groups,
+            num_bodies,
+            star_count,
             accumulated_dt,
+            egui,
+            paused,
+            timescale,
+            dt,
         };
+
+        state.init_buffers();
+
         state
     } //hooray we're done pls kill me
 
@@ -334,10 +352,11 @@ impl <'a> State<'a> {
             render_pass.set_bind_group(0, &self.bind_groups.render_bind_group, &[]);
             render_pass.set_vertex_buffer(0, self.render_buffers.vertex_buffer.slice(..));
             render_pass.set_index_buffer(self.render_buffers.index_buffer.slice(..), IndexFormat::Uint16);
-            render_pass.draw_indexed(0..INDICES.len() as u32, 0, 0..STAR_COUNT);
+            render_pass.draw_indexed(0..INDICES.len() as u32, 0, 0..self.num_bodies);
         }
         self.queue.submit(std::iter::once(command_encoder.finish()));
 
+        self.draw_ui(&image_view); // after the stars, before presenting
 
         self.queue.present(surface_texture);
         Ok(())
@@ -360,10 +379,9 @@ impl <'a> State<'a> {
         {
             let mut compute_pass = command_encoder.begin_compute_pass(&compute_pass_descriptor);
             compute_pass.set_bind_group(0, &self.bind_groups.compute_bind_group, &[]);
-
             while self.accumulated_dt >= FIXED_DT {
-                self.set_dt();
                 for _ in 0..SUBSTEPS {
+                    self.gpu_uniform.dt = self.timescale.signum() * (self.dt / SUBSTEPS as f32);
                     compute_pass.set_pipeline(&self.position_pipeline);
                     compute_pass.dispatch_workgroups(dispatch_size, 1, 1);
                     compute_pass.set_pipeline(&self.acceleration_pipeline);
@@ -378,16 +396,98 @@ impl <'a> State<'a> {
 
     }
 
+
+    fn init_buffers(&mut self) {
+        let command_encoder_descriptor = CommandEncoderDescriptor {
+            label: Some("Encoder")
+        };
+        let mut command_encoder = self.device.create_command_encoder(&command_encoder_descriptor); // encodes draw commands for the gpu
+
+
+        let initial_pass_descriptor = ComputePassDescriptor {
+            label: Some("Initial Pass"),
+            timestamp_writes: None,
+        };
+
+        let element_count = self.num_bodies;
+
+        let dispatch_size = element_count.div_ceil(WORKGROUP_SIZE);
+
+        {
+            let mut compute_pass = command_encoder.begin_compute_pass(&initial_pass_descriptor);
+            compute_pass.set_bind_group(0, &self.bind_groups.compute_bind_group, &[]);
+            compute_pass.set_pipeline(&self.initial_pipeline);
+            compute_pass.dispatch_workgroups(dispatch_size, 1, 1);
+            if NEW_STAR {
+                compute_pass.set_pipeline(&self.shift_pipeline);
+                compute_pass.dispatch_workgroups(dispatch_size, 1, 1);
+            }
+        }
+        self.queue.submit(std::iter::once(command_encoder.finish()));
+        self.compute();
+    }
+
+    fn draw_ui(&mut self, view: &TextureView) {
+        let mut camera_changed = false;
+
+        self.egui.draw(&self.device, &self.queue, view, self.window, |ctx| {
+
+            use egui::{FontId, FontFamily, TextStyle};
+            use std::collections::BTreeMap;
+
+            let text_styles: BTreeMap<_, _> = [
+                (TextStyle::Body, FontId::new(18.0, FontFamily::Proportional)),
+                (TextStyle::Button, FontId::new(18.0, FontFamily::Proportional)),
+                (TextStyle::Heading, FontId::new(26.0, FontFamily::Proportional)),
+                (TextStyle::Small, FontId::new(14.0, FontFamily::Proportional)),
+                (TextStyle::Monospace, FontId::new(16.0, FontFamily::Monospace)),
+            ].into();
+
+            ctx.all_styles_mut(move |style| {
+                style.text_styles = text_styles.clone();
+            });
+
+            egui::Window::new("Config").default_pos([10.0, 10.0]).show(ctx, |ui| {
+                ui.label(format!("FPS: {:.0}", ui.input(|i| 1.0/i.stable_dt)));
+                let star_count = Slider::new(&mut self.star_count, STAR_COUNT_LOWER_BOUND..=STAR_COUNT_UPPER_BOUND).text("Star Count");
+
+
+
+                let zoom = Slider::new(&mut self.camera.zoom, ZOOM_LOWER_BOUND..=ZOOM_UPPER_BOUND)
+                    .logarithmic(true)
+                    .text("Zoom");
+
+                let radius = Slider::new(&mut self.gpu_uniform.radius, RADIUS_LOWER_BOUND..=RADIUS_UPPER_BOUND).logarithmic(true).text("Radius");
+                let timescale = Slider::new(&mut self.timescale, TIMESCALE_LOWER_BOUND..=TIMESCALE_UPPER_BOUND).text("Timescale");
+                ui.add(star_count);
+                camera_changed |= ui.add(zoom).changed();
+                ui.add(radius);
+                ui.add(timescale);
+
+                ui.checkbox(&mut self.paused, "Paused");
+                if ui.button("Reset view").clicked() {
+                    self.camera = Camera::new();
+                    camera_changed = true;
+                }
+            });
+        });
+
+        if camera_changed {
+            self.update_camera();
+        }
+    }
+
+
     pub fn request_data<T: AnyBitPattern>(&mut self) -> Vec<T> {
-            let command_encoder_descriptor = CommandEncoderDescriptor {
-                label: Some("Compute Encoder")
-            };
-            let mut command_encoder = self.device.create_command_encoder(&command_encoder_descriptor); // encodes draw commands for the gpu
-            command_encoder.copy_buffer_to_buffer(&self.compute_buffers.output_buffer, 0, &self.temp_buffer, 0, self.compute_buffers.output_buffer.size());
-            self.queue.submit(std::iter::once(command_encoder.finish()));
-            let data = get_data(&mut self.temp_buffer, &self.device);
-            let output_data: Vec<T> = bytemuck::cast_slice(&data).to_vec();
-            output_data
+        let command_encoder_descriptor = CommandEncoderDescriptor {
+            label: Some("Compute Encoder")
+        };
+        let mut command_encoder = self.device.create_command_encoder(&command_encoder_descriptor); // encodes draw commands for the gpu
+        command_encoder.copy_buffer_to_buffer(&self.compute_buffers.output_buffer, 0, &self.temp_buffer, 0, self.compute_buffers.output_buffer.size());
+        self.queue.submit(std::iter::once(command_encoder.finish()));
+        let data = get_data(&mut self.temp_buffer, &self.device);
+        let output_data: Vec<T> = bytemuck::cast_slice(&data).to_vec();
+        output_data
     }
 
     pub fn print_data(&mut self) {
@@ -400,6 +500,50 @@ impl <'a> State<'a> {
 
     pub fn update(&mut self) {
         self.queue.write_buffer(&self.render_buffers.gpu_uniform_buffer, 0, &bytemuck::cast_slice(&[self.gpu_uniform]));
+    }
+
+    pub fn reset_buffers(&mut self) {
+
+        let (new_bodies,new_body_buffers) = BodyBuffers::new(self.star_count as usize,&self.device);
+        let new_circle_buffer = Circle::create_buffer(&new_bodies,&self.device);
+        let new_output_buffer = create_buffer_empty(new_circle_buffer.size(),BufferUsages::COPY_SRC | BufferUsages::STORAGE, "Compute Output Data Buffer", &self.device);
+        self.compute_buffers.body_buffers = new_body_buffers;
+        self.compute_buffers.circle_buffer = new_circle_buffer;
+        self.compute_buffers.output_buffer = new_output_buffer;
+
+
+        self.num_bodies = self.star_count;
+        self.reset_bind_groups();
+        self.init_buffers();
+
+    }
+
+    pub fn reset_bind_groups(&mut self) {
+        let mut bind_group_layouts:Vec<Option<&BindGroupLayout>> = Vec::new();
+        let render_bind_group: BindGroup;
+        let compute_bind_group: BindGroup;
+
+        {
+            let mut render_bind_group_builder = BindGroupBuilder::new(&self.device);
+            render_bind_group_builder.add_buffer(&self.render_buffers.gpu_uniform_buffer);
+            render_bind_group_builder.add_buffer(&self.compute_buffers.circle_buffer);
+            render_bind_group_builder.set_layout(&self.bind_group_layouts.render_bind_group_layout, &mut bind_group_layouts);
+            render_bind_group = render_bind_group_builder.build_bind_group("Render Bind Group");
+        }
+
+
+        {
+            let mut compute_bind_group_builder = BindGroupBuilder::new(&self.device);
+            compute_bind_group_builder.add_buffer(&self.compute_buffers.circle_buffer);
+            compute_bind_group_builder.add_buffer(&self.compute_buffers.output_buffer);
+            compute_bind_group_builder.add_body_buffers(&self.compute_buffers.body_buffers);
+            compute_bind_group_builder.add_buffer(&self.render_buffers.gpu_uniform_buffer);
+            compute_bind_group_builder.set_layout(&self.bind_group_layouts.compute_bind_group_layout, &mut bind_group_layouts);
+            compute_bind_group = compute_bind_group_builder.build_bind_group("Compute Bind Group");
+        }
+
+        self.bind_groups.compute_bind_group = compute_bind_group;
+        self.bind_groups.render_bind_group = render_bind_group;
     }
 
     pub fn resize(&mut self, new_size: (i32, i32)) {
@@ -420,17 +564,18 @@ impl <'a> State<'a> {
         self.surface = self.instance.create_surface(self.window.render_context()).unwrap();
     }
 
-    pub fn accumulate_dt(&mut self) {
-        self.accumulated_dt += FIXED_DT.abs();
-        self.accumulated_dt = f32::min(self.accumulated_dt, ACCUMULATOR_MAX);
-    }
-
-    pub fn set_dt(&mut self) {
-        self.gpu_uniform.dt = FIXED_DT /* * timescale */ / SUBSTEPS as f32;
+    pub fn accumulate_dt(&mut self, dt:f32) {
+        if !self.paused {
+            self.accumulated_dt += dt * self.timescale.abs();
+            //self.accumulated_dt = self.accumulated_dt.min(ACCUMULATOR_MAX * self.timescale.abs());
+            self.gpu_uniform.accumulated_dt = self.accumulated_dt;
+        }
     }
 
     pub fn decumulate_dt(&mut self) {
-        self.accumulated_dt -= FIXED_DT.abs();
+        self.accumulated_dt -= FIXED_DT;
+        self.gpu_uniform.accumulated_dt -= FIXED_DT;
     }
+
 
 }

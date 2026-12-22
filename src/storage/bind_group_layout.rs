@@ -1,5 +1,11 @@
 use wgpu::*;
 
+#[derive(Debug)]
+pub struct BindGroupLayouts {
+    pub render_bind_group_layout:BindGroupLayout,
+    pub compute_bind_group_layout:BindGroupLayout,
+}
+
 pub struct LayoutBuilder <'a> {
     entries:Vec<BindGroupLayoutEntry>,
     device: &'a Device,

@@ -7,25 +7,24 @@ use crate::compute::body::Body;
 pub fn floating_cluster(
     star_count: usize,
     total_star_mass: f32,
-    radius: f32,
+    r_min: f32,
+    r_max:f32,
     black_hole_mass:f32,
-    _new_star_mass:f32,
+    new_star_mass:f32,
+    abs_position:Vec2,
 ) -> Vec<Body> {
     let mut body_data = Vec::new();
     let individual_star_mass = total_star_mass / star_count as f32;
-
-    let r_min = radius * 0.1;
-    let r_max = radius;
 
     // Create black hole
     body_data.push(
         Body {
             mass: black_hole_mass,
             position: Vec2::new(0.0,0.0),
-            velocity: Vec2::new(0.0,0.0),
+            velocity: Vec2::new(0.0,0.0) + abs_position,
             acceleration: Vec2::new(0.0,0.0),
-            color: Vec4::new(0.05,0.05,0.05,0.1),
-            radius: RADIUS * 4.0,
+            color: Vec4::new(0.05,0.05,0.05,1.0),
+            radius: 4.0,
         },
     );
     // Generate stars
@@ -45,32 +44,31 @@ pub fn floating_cluster(
         body_data.push(
             Body {
                 mass: individual_star_mass,
-                position,
+                position:position + abs_position,
                 velocity: Vec2::new(0.0,0.0),
                 acceleration: Vec2::new(0.0,0.0),
                 color: Vec4::new(
                     1.0,
                     rng.random_range(0.6..1.0),
                     rng.random_range(0.2..0.7),
-                    0.1,),
-                radius: RADIUS,
+                    0.7,),
+                radius: 1.0,
             },
         );
     }
-    /*
-    let new_star = Body {
-        mass:new_star_mass,
-        position:(30.0 * AU,-10.0 * AU).into(),
-        velocity:Vec2::new(0.0,0.0),
-        acceleration:Vec2::new(0.0,0.0),
-        color:vec4_to_rgba_u32(Vec4::new(1.0,1.0,1.0,1.0)),
-        radius:RADIUS * 5.0,
-    };
+    if NEW_STAR {
+        let new_star = Body {
+            mass: new_star_mass,
+            position: Vec2::new(30.0 * AU, -10.0 * AU) + abs_position,
+            velocity: Vec2::new(0.0, 0.0),
+            acceleration: Vec2::new(0.0, 0.0),
+            color: Vec4::new(1.0, 1.0, 1.0, 1.0),
+            radius: 5.0,
+        };
 
 
-    body_data.push(new_star);
-*/
-
+        body_data.push(new_star);
+    }
     // Assign orbital velocities
     body_data
 }
